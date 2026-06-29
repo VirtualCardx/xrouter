@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>xrouter — AI API Gateway</title>
+<style>
+  :root{--bg:#0f1117;--card:#1a1d27;--border:#2a2e3a;--text:#e4e6eb;--muted:#8b8fa3;--accent:#6366f1;--accent-h:#818cf8;--green:#22c55e;--red:#ef4444;--yellow:#eab308;--radius:10px}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+  a{color:var(--accent);text-decoration:none}
+  /* login */
+  #login{display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .login-box{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:40px;width:380px;text-align:center}
+  .login-box h1{font-size:28px;margin-bottom:8px;background:linear-gradient(135deg,var(--accent),var(--accent-h));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .login-box p{color:var(--muted);margin-bottom:24px;font-size:14px}
+  /* layout */
+  #app{display:none}
+  .topbar{background:var(--card);border-bottom:1px solid var(--border);padding:0 24px;height:56px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100}
+  .topbar .brand{font-size:18px;font-weight:700}
+  .topbar .brand span{color:var(--accent)}
+  .topbar nav{display:flex;gap:4px}
+  .topbar nav button{background:none;border:none;color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:14px;transition:.15s}
+  .topbar nav button:hover{background:var(--border);color:var(--text)}
+  .topbar nav button.active{background:var(--accent);color:#fff}
+  .main{max-width:1100px;margin:0 auto;padding:24px}
+  /* cards */
+  .stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px;margin-bottom:24px}
+  .stat-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px}
+  .stat-card .label{color:var(--muted);font-size:13px;margin-bottom:6px}
+  .stat-card .value{font-size:28px;font-weight:700}
+  .stat-card .value.green{color:var(--green)}
+  .stat-card .value.red{color:var(--red)}
+  /* table */
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:24px}
+  .panel-header{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+  .panel-header h2{font-size:16px}
+  .panel-body{padding:0}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;padding:10px 16px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--border);font-weight:500}
+  td{padding:12px 16px;font-size:14px;border-bottom:1px solid var(--border)}
+  tr:last-child td{border-bottom:none}
+  tr:hover{background:rgba(255,255,255,.02)}
+  /* badges */
+  .badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:500}
+  .badge-on{background:rgba(34,197,94,.15);color:var(--green)}
+  .badge-off{background:rgba(239,68,68,.15);color:var(--red)}
+  .badge-group{background:rgba(99,102,241,.15);color:var(--accent-h)}
+  /* buttons */
+  .btn{background:var(--accent);color:#fff;border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:14px;transition:.15s}
+  .btn:hover{background:var(--accent-h)}
+  .btn-sm{padding:4px 10px;font-size:13px}
+  .btn-danger{background:var(--red)}
+  .btn-danger:hover{background:#dc2626}
+  .btn-ghost{background:var(--border);color:var(--text)}
+  .btn-ghost:hover{background:#363a48}
+  /* forms */
+  .modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;align-items:center;justify-content:center}
+  .modal-bg.show{display:flex}
+  .modal{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:28px;width:460px;max-width:90vw;max-height:85vh;overflow-y:auto}
+  .modal h2{margin-bottom:20px;font-size:18px}
+  .form-group{margin-bottom:16px}
+  .form-group label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+  .form-group input,.form-group select,.form-group textarea{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);font-size:14px}
+  .form-group input:focus,.form-group select:focus{outline:none;border-color:var(--accent)}
+  .form-group .hint{font-size:12px;color:var(--muted);margin-top:4px}
+  .checkbox-group{display:flex;flex-wrap:wrap;gap:8px}
+  .checkbox-group label{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:14px;color:var(--text)}
+  .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:24px}
+  .key-display{font-family:monospace;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;word-break:break-all;font-size:13px;cursor:pointer}
+  .key-display:hover{border-color:var(--accent)}
+  .empty{text-align:center;padding:40px;color:var(--muted)}
+  .toast{position:fixed;bottom:24px;right:24px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 20px;z-index:300;animation:slidein .3s}
+  .toast.success{border-color:var(--green)}
+  .toast.error{border-color:var(--red)}
+  @keyframes slidein{from{transform:translateX(100%);opacity:0}to{transform:translateX(0);opacity:1}}
+  .code{font-family:monospace;font-size:13px;color:var(--accent-h)}
+  .mono{font-family:monospace;font-size:13px}
+  .section-title{font-size:14px;color:var(--muted);margin-bottom:12px;text-transform:uppercase;letter-spacing:.5px}
+</style>
+</head>
+<body>
+
+<!-- 登录页 -->
+<div id="login">
+  <div class="login-box">
+    <h1>xrouter</h1>
+    <p>AI API Gateway 管理面板</p>
+    <div class="form-group" style="text-align:left">
+      <label>管理令牌 (Admin Token)</label>
+      <input type="password" id="login-token" placeholder="xr-admin-..." onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+    <button class="btn" style="width:100%;margin-top:8px" onclick="doLogin()">登录</button>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="app">
+  <div class="topbar">
+    <div class="brand"><span>x</span>router</div>
+    <nav>
+      <button class="active" data-tab="dashboard" onclick="switchTab('dashboard')">概览</button>
+      <button data-tab="groups" onclick="switchTab('groups')">分组</button>
+      <button data-tab="upstreams" onclick="switchTab('upstreams')">上游</button>
+      <button data-tab="keys" onclick="switchTab('keys')">API Key</button>
+      <button data-tab="logs" onclick="switchTab('logs')">日志</button>
+    </nav>
+    <button class="btn btn-ghost btn-sm" onclick="logout()">退出</button>
+  </div>
+  <div class="main">
+    <!-- 概览 -->
+    <div id="tab-dashboard" class="tab-content">
+      <div class="stats-grid" id="stats-grid"></div>
+      <div class="panel">
+        <div class="panel-header"><h2>最近 7 天趋势</h2></div>
+        <div class="panel-body"><table><thead><tr><th>日期</th><th>请求数</th><th>Token 总量</th></tr></thead><tbody id="daily-tbody"></tbody></table></div>
+      </div>
+      <div class="panel">
+        <div class="panel-header"><h2>快速接入指南</h2></div>
+        <div class="panel-body" style="padding:20px">
+          <div style="margin-bottom:16px">
+            <div class="section-title">1. 创建分组并添加上游账号</div>
+            <p style="color:var(--muted);font-size:14px">在「分组」中创建分组（如 gemini-free），在「上游」中添加你的 Gemini API Key 并指定分组。</p>
+          </div>
+          <div style="margin-bottom:16px">
+            <div class="section-title">2. 创建平台 API Key</div>
+            <p style="color:var(--muted);font-size:14px">在「API Key」中创建密钥并绑定分组，系统会生成 <span class="code">xr-xxxx</span> 格式的密钥。</p>
+          </div>
+          <div>
+            <div class="section-title">3. 调用 API</div>
+            <p style="color:var(--muted);font-size:14px;margin-bottom:8px">使用平台密钥调用，支持两种格式：</p>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px">
+              <div class="section-title">OpenAI 兼容格式</div>
+              <pre style="font-size:13px;overflow-x:auto">curl <span id="base-url-1"></span>/v1/chat/completions \
+  -H "Authorization: Bearer xr-你的密钥" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemini-2.0-flash","messages":[{"role":"user","content":"Hello"}]}'</pre>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px">
+              <div class="section-title">Gemini 原生格式</div>
+              <pre style="font-size:13px;overflow-x:auto">curl "<span id="base-url-2"></span>/v1beta/models/gemini-2.0-flash:generateContent" \
+  -H "Authorization: Bearer xr-你的密钥" \
+  -H "Content-Type: application/json" \
+  -d '{"contents":[{"parts":[{"text":"Hello"}]}]}'</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 分组 -->
+    <div id="tab-groups" class="tab-content" style="display:none">
+      <div class="panel">
+        <div class="panel-header"><h2>分组管理</h2><button class="btn btn-sm" onclick="showGroupModal()">+ 新建分组</button></div>
+        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>描述</th><th>上游数</th><th>操作</th></tr></thead><tbody id="groups-tbody"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- 上游 -->
+    <div id="tab-upstreams" class="tab-content" style="display:none">
+      <div class="panel">
+        <div class="panel-header"><h2>上游账号</h2><button class="btn btn-sm" onclick="showUpstreamModal()">+ 添加上游</button></div>
+        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>分组</th><th>Key</th><th>状态</th><th>请求数</th><th>错误数</th><th>日限额</th><th>操作</th></tr></thead><tbody id="upstreams-tbody"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- API Key -->
+    <div id="tab-keys" class="tab-content" style="display:none">
+      <div class="panel">
+        <div class="panel-header"><h2>平台 API Key</h2><button class="btn btn-sm" onclick="showKeyModal()">+ 创建密钥</button></div>
+        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>Key</th><th>绑定分组</th><th>状态</th><th>请求数</th><th>日限额</th><th>操作</th></tr></thead><tbody id="keys-tbody"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- 日志 -->
+    <div id="tab-logs" class="tab-content" style="display:none">
+      <div class="panel">
+        <div class="panel-header"><h2>最近调用日志</h2><button class="btn btn-ghost btn-sm" onclick="loadLogs()">刷新</button></div>
+        <div class="panel-body"><table><thead><tr><th>时间</th><th>Key ID</th><th>上游 ID</th><th>模型</th><th>状态</th><th>延迟</th><th>错误</th></tr></thead><tbody id="logs-tbody"></tbody></table></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 分组弹窗 -->
+<div class="modal-bg" id="modal-group">
+  <div class="modal">
+    <h2 id="group-modal-title">新建分组</h2>
+    <input type="hidden" id="group-id">
+    <div class="form-group"><label>名称</label><input id="group-name" placeholder="如 gemini-free"></div>
+    <div class="form-group"><label>描述</label><input id="group-desc" placeholder="可选"></div>
+    <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal('modal-group')">取消</button><button class="btn" onclick="saveGroup()">保存</button></div>
+  </div>
+</div>
+
+<!-- 上游弹窗 -->
+<div class="modal-bg" id="modal-upstream">
+  <div class="modal">
+    <h2 id="upstream-modal-title">添加上游</h2>
+    <input type="hidden" id="upstream-id">
+    <div class="form-group"><label>名称</label><input id="upstream-name" placeholder="如 my-gemini-1"></div>
+    <div class="form-group"><label>分组</label><select id="upstream-group"></select></div>
+    <div class="form-group"><label>Gemini API Key</label><input id="upstream-key" placeholder="AIza..."></div>
+    <div class="form-group"><label>Base URL</label><input id="upstream-baseurl" placeholder="https://generativelanguage.googleapis.com" value="https://generativelanguage.googleapis.com"><div class="hint">默认为 Google 官方地址，可改为代理地址</div></div>
+    <div class="form-group"><label>每日请求限额</label><input id="upstream-limit" type="number" value="0" placeholder="0 = 不限"><div class="hint">0 表示不限制</div></div>
+    <div class="form-group" id="upstream-enabled-wrap" style="display:none"><label>启用状态</label><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="upstream-enabled" checked> 启用</label></div>
+    <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal('modal-upstream')">取消</button><button class="btn" onclick="saveUpstream()">保存</button></div>
+  </div>
+</div>
+
+<!-- Key 弹窗 -->
+<div class="modal-bg" id="modal-key">
+  <div class="modal">
+    <h2 id="key-modal-title">创建 API Key</h2>
+    <input type="hidden" id="key-id">
+    <div class="form-group"><label>名称</label><input id="key-name" placeholder="如 my-app"></div>
+    <div class="form-group"><label>绑定分组</label><div class="checkbox-group" id="key-groups"></div><div class="hint">至少选择一个分组</div></div>
+    <div class="form-group"><label>每日请求限额</label><input id="key-limit" type="number" value="0" placeholder="0 = 不限"></div>
+    <div class="form-group" id="key-enabled-wrap" style="display:none"><label>启用状态</label><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="key-enabled" checked> 启用</label></div>
+    <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal('modal-key')">取消</button><button class="btn" onclick="saveKey()">保存</button></div>
+  </div>
+</div>
+
+<!-- 新创建的 Key 展示弹窗 -->
+<div class="modal-bg" id="modal-newkey">
+  <div class="modal">
+    <h2>密钥已创建</h2>
+    <p style="color:var(--muted);margin-bottom:16px">请立即复制保存，关闭后将无法再次完整查看：</p>
+    <div class="key-display" id="newkey-value" onclick="copyText(this.innerText)"></div>
+    <div class="modal-actions"><button class="btn" onclick="closeModal('modal-newkey')">完成</button></div>
+  </div>
+</div>
+
+<script>
+const API='/admin';
+let token=localStorage.getItem('xrouter_admin_token')||'';
+let groupsCache=[];
+
+// ── 工具 ──
+async function api(path,opts={}){
+  const r=await fetch(API+path,{...opts,headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json',...(opts.headers||{})}});
+  if(r.status===401){logout();throw new Error('unauthorized');}
+  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.error?.message||r.statusText);}
+  return r;
+}
+function toast(msg,type='success'){
+  const t=document.createElement('div');
+  t.className='toast '+type;t.textContent=msg;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
+}
+function copyText(t){navigator.clipboard.writeText(t);toast('已复制到剪贴板');}
+function fmtTime(s){if(!s)return '-';return s.replace('T',' ').replace('Z','').slice(0,19);}
+
+// ── 登录 ──
+function doLogin(){
+  const v=document.getElementById('login-token').value.trim();
+  if(!v){toast('请输入令牌','error');return;}
+  token=v;
+  // 测试令牌
+  fetch(API+'/stats',{headers:{'Authorization':'Bearer '+token}}).then(r=>{
+    if(r.ok){localStorage.setItem('xrouter_admin_token',token);showApp();}
+    else{toast('令牌无效','error');token='';}
+  });
+}
+function logout(){localStorage.removeItem('xrouter_admin_token');token='';location.reload();}
+function showApp(){
+  document.getElementById('login').style.display='none';
+  document.getElementById('app').style.display='block';
+  const b=location.origin;
+  document.getElementById('base-url-1').textContent=b;
+  document.getElementById('base-url-2').textContent=b;
+  switchTab('dashboard');
+}
+if(token){
+  // 自动尝试登录
+  fetch(API+'/stats',{headers:{'Authorization':'Bearer '+token}}).then(r=>{if(r.ok)showApp();});
+}
+
+// ── Tab 切换 ──
+function switchTab(tab){
+  document.querySelectorAll('.tab-content').forEach(el=>el.style.display='none');
+  document.getElementById('tab-'+tab).style.display='block';
+  document.querySelectorAll('.topbar nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  if(tab==='dashboard')loadDashboard();
+  if(tab==='groups')loadGroups();
+  if(tab==='upstreams')loadUpstreams();
+  if(tab==='keys')loadKeys();
+  if(tab==='logs')loadLogs();
+}
+
+// ── 概览 ──
+async function loadDashboard(){
+  try{
+    const r=await api('/stats?days=7&limit=10');
+    const d=await r.json();
+    const s=d.summary;
+    document.getElementById('stats-grid').innerHTML=`
+      <div class="stat-card"><div class="label">总请求数</div><div class="value">${s.total_requests}</div></div>
+      <div class="stat-card"><div class="label">错误数</div><div class="value ${s.total_errors>0?'red':'green'}">${s.total_errors}</div></div>
+      <div class="stat-card"><div class="label">Token 总量</div><div class="value">${s.total_tokens.toLocaleString()}</div></div>
+      <div class="stat-card"><div class="label">活跃上游</div><div class="value green">${s.active_upstreams}</div></div>
+      <div class="stat-card"><div class="label">活跃密钥</div><div class="value green">${s.active_keys}</div></div>
+    `;
+    const tb=document.getElementById('daily-tbody');
+    tb.innerHTML=(d.daily||[]).map(r=>`<tr><td>${r.date}</td><td>${r.request_count}</td><td>${(r.total_tokens||0).toLocaleString()}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">暂无数据</td></tr>';
+  }catch(e){toast(e.message,'error');}
+}
+
+// ── 分组 ──
+async function loadGroups(){
+  try{
+    const r=await api('/groups');const data=await r.json();groupsCache=data;
+    const tb=document.getElementById('groups-tbody');
+    tb.innerHTML=data.map(g=>`<tr>
+      <td>${g.id}</td><td>${g.name}</td><td>${g.description||'-'}</td><td>${g.upstream_count||0}</td>
+      <td><button class="btn btn-ghost btn-sm" onclick="editGroup(${g.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delGroup(${g.id})">删除</button></td>
+    </tr>`).join('')||'<tr><td colspan="5" class="empty">暂无分组</td></tr>';
+  }catch(e){toast(e.message,'error');}
+}
+function showGroupModal(){
+  document.getElementById('group-modal-title').textContent='新建分组';
+  document.getElementById('group-id').value='';
+  document.getElementById('group-name').value='';
+  document.getElementById('group-desc').value='';
+  document.getElementById('modal-group').classList.add('show');
+}
+async function editGroup(id){
+  const r=await api('/groups');const data=await r.json();
+  const g=data.find(x=>x.id===id);if(!g)return;
+  document.getElementById('group-modal-title').textContent='编辑分组';
+  document.getElementById('group-id').value=g.id;
+  document.getElementById('group-name').value=g.name;
+  document.getElementById('group-desc').value=g.description||'';
+  document.getElementById('modal-group').classList.add('show');
+}
+async function saveGroup(){
+  const id=document.getElementById('group-id').value;
+  const name=document.getElementById('group-name').value.trim();
+  const desc=document.getElementById('group-desc').value.trim()||null;
+  if(!name){toast('请输入名称','error');return;}
+  try{
+    if(id){await api('/groups/'+id,{method:'PUT',body:JSON.stringify({name,description:desc})});}
+    else{await api('/groups',{method:'POST',body:JSON.stringify({name,description:desc})});}
+    closeModal('modal-group');loadGroups();toast('保存成功');
+  }catch(e){toast(e.message,'error');}
+}
+async function delGroup(id){
+  if(!confirm('删除分组将同时删除其下所有上游账号，确认？'))return;
+  try{await api('/groups/'+id,{method:'DELETE'});loadGroups();toast('已删除');}catch(e){toast(e.message,'error');}
+}
+
+// ── 上游 ──
+async function loadUpstreams(){
+  try{
+    const rg=await api('/groups');groupsCache=await rg.json();
+    const r=await api('/upstreams');const data=await r.json();
+    const tb=document.getElementById('upstreams-tbody');
+    tb.innerHTML=data.map(u=>`<tr>
+      <td>${u.id}</td><td>${u.name}</td><td><span class="badge badge-group">${u.group_name||u.group_id}</span></td>
+      <td class="mono">${u.api_key_masked}</td>
+      <td>${u.enabled?'<span class="badge badge-on">启用</span>':'<span class="badge badge-off">禁用</span>'}</td>
+      <td>${u.request_count}</td><td>${u.error_count}</td><td>${u.daily_limit||'∞'}</td>
+      <td><button class="btn btn-ghost btn-sm" onclick="editUpstream(${u.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delUpstream(${u.id})">删除</button></td>
+    </tr>`).join('')||'<tr><td colspan="9" class="empty">暂无上游，点击右上角添加</td></tr>';
+  }catch(e){toast(e.message,'error');}
+}
+function showUpstreamModal(){
+  document.getElementById('upstream-modal-title').textContent='添加上游';
+  document.getElementById('upstream-id').value='';
+  document.getElementById('upstream-name').value='';
+  document.getElementById('upstream-key').value='';
+  document.getElementById('upstream-baseurl').value='https://generativelanguage.googleapis.com';
+  document.getElementById('upstream-limit').value='0';
+  document.getElementById('upstream-enabled-wrap').style.display='none';
+  fillGroupSelect('upstream-group');
+  document.getElementById('modal-upstream').classList.add('show');
+}
+async function editUpstream(id){
+  const r=await api('/upstreams');const data=await r.json();
+  const u=data.find(x=>x.id===id);if(!u)return;
+  document.getElementById('upstream-modal-title').textContent='编辑上游';
+  document.getElementById('upstream-id').value=u.id;
+  document.getElementById('upstream-name').value=u.name;
+  document.getElementById('upstream-key').value='';
+  document.getElementById('upstream-key').placeholder=u.api_key_masked+' (留空不修改)';
+  document.getElementById('upstream-baseurl').value=u.base_url;
+  document.getElementById('upstream-limit').value=u.daily_limit;
+  document.getElementById('upstream-enabled').checked=u.enabled;
+  document.getElementById('upstream-enabled-wrap').style.display='block';
+  fillGroupSelect('upstream-group',u.group_id);
+  document.getElementById('modal-upstream').classList.add('show');
+}
+function fillGroupSelect(selId,selectedId){
+  const sel=document.getElementById(selId);
+  sel.innerHTML=groupsCache.map(g=>`<option value="${g.id}" ${g.id===selectedId?'selected':''}>${g.name}</option>`).join('');
+}
+async function saveUpstream(){
+  const id=document.getElementById('upstream-id').value;
+  const body={name:document.getElementById('upstream-name').value.trim()};
+  body.group_id=parseInt(document.getElementById('upstream-group').value);
+  const key=document.getElementById('upstream-key').value.trim();
+  if(key)body.api_key=key;
+  body.base_url=document.getElementById('upstream-baseurl').value.trim();
+  body.daily_limit=parseInt(document.getElementById('upstream-limit').value)||0;
+  if(id)body.enabled=document.getElementById('upstream-enabled').checked;
+  if(!body.name){toast('请输入名称','error');return;}
+  if(!id&&!key){toast('请输入 API Key','error');return;}
+  try{
+    if(id){await api('/upstreams/'+id,{method:'PUT',body:JSON.stringify(body)});}
+    else{await api('/upstreams',{method:'POST',body:JSON.stringify(body)});}
+    closeModal('modal-upstream');loadUpstreams();toast('保存成功');
+  }catch(e){toast(e.message,'error');}
+}
+async function delUpstream(id){
+  if(!confirm('确认删除此上游账号？'))return;
+  try{await api('/upstreams/'+id,{method:'DELETE'});loadUpstreams();toast('已删除');}catch(e){toast(e.message,'error');}
+}
+
+// ── API Key ──
+async function loadKeys(){
+  try{
+    const rg=await api('/groups');groupsCache=await rg.json();
+    const r=await api('/keys');const data=await r.json();
+    const gmap={};groupsCache.forEach(g=>gmap[g.id]=g.name);
+    const tb=document.getElementById('keys-tbody');
+    tb.innerHTML=data.map(k=>`<tr>
+      <td>${k.id}</td><td>${k.name}</td><td class="mono">${k.key_masked}</td>
+      <td>${(k.group_ids||[]).map(gid=>`<span class="badge badge-group">${gmap[gid]||gid}</span>`).join(' ')}</td>
+      <td>${k.enabled?'<span class="badge badge-on">启用</span>':'<span class="badge badge-off">禁用</span>'}</td>
+      <td>${k.request_count}</td><td>${k.daily_limit||'∞'}</td>
+      <td><button class="btn btn-ghost btn-sm" onclick="editKey(${k.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delKey(${k.id})">删除</button> <button class="btn btn-ghost btn-sm" onclick="copyText('${k.key}')">复制</button></td>
+    </tr>`).join('')||'<tr><td colspan="8" class="empty">暂无密钥，点击右上角创建</td></tr>';
+  }catch(e){toast(e.message,'error');}
+}
+function showKeyModal(){
+  document.getElementById('key-modal-title').textContent='创建 API Key';
+  document.getElementById('key-id').value='';
+  document.getElementById('key-name').value='';
+  document.getElementById('key-limit').value='0';
+  document.getElementById('key-enabled-wrap').style.display='none';
+  document.getElementById('key-groups').innerHTML=groupsCache.map(g=>`<label><input type="checkbox" value="${g.id}"> ${g.name}</label>`).join('');
+  document.getElementById('modal-key').classList.add('show');
+}
+async function editKey(id){
+  const r=await api('/keys');const data=await r.json();
+  const k=data.find(x=>x.id===id);if(!k)return;
+  document.getElementById('key-modal-title').textContent='编辑 API Key';
+  document.getElementById('key-id').value=k.id;
+  document.getElementById('key-name').value=k.name;
+  document.getElementById('key-limit').value=k.daily_limit;
+  document.getElementById('key-enabled').checked=k.enabled;
+  document.getElementById('key-enabled-wrap').style.display='block';
+  document.getElementById('key-groups').innerHTML=groupsCache.map(g=>`<label><input type="checkbox" value="${g.id}" ${k.group_ids?.includes(g.id)?'checked':''}> ${g.name}</label>`).join('');
+  document.getElementById('modal-key').classList.add('show');
+}
+async function saveKey(){
+  const id=document.getElementById('key-id').value;
+  const name=document.getElementById('key-name').value.trim();
+  const limit=parseInt(document.getElementById('key-limit').value)||0;
+  const gids=[...document.querySelectorAll('#key-groups input:checked')].map(c=>parseInt(c.value));
+  if(!name){toast('请输入名称','error');return;}
+  if(!id&&gids.length===0){toast('至少选择一个分组','error');return;}
+  try{
+    let body={name,daily_limit:limit};
+    if(gids.length>0)body.group_ids=gids;
+    if(id){body.enabled=document.getElementById('key-enabled').checked;await api('/keys/'+id,{method:'PUT',body:JSON.stringify(body)});}
+    else{
+      body.group_ids=gids;
+      const r=await api('/keys',{method:'POST',body:JSON.stringify(body)});
+      const nk=await r.json();
+      closeModal('modal-key');
+      document.getElementById('newkey-value').textContent=nk.key;
+      document.getElementById('modal-newkey').classList.add('show');
+    }
+    if(id){closeModal('modal-key');}
+    loadKeys();toast('保存成功');
+  }catch(e){toast(e.message,'error');}
+}
+async function delKey(id){
+  if(!confirm('确认删除此 API Key？'))return;
+  try{await api('/keys/'+id,{method:'DELETE'});loadKeys();toast('已删除');}catch(e){toast(e.message,'error');}
+}
+
+// ── 日志 ──
+async function loadLogs(){
+  try{
+    const r=await api('/stats?days=7&limit=100');
+    const d=await r.json();
+    const tb=document.getElementById('logs-tbody');
+    tb.innerHTML=(d.recent_logs||[]).map(l=>`<tr>
+      <td>${fmtTime(l.created_at)}</td>
+      <td>${l.api_key_id||'-'}</td>
+      <td>${l.upstream_id||'-'}</td>
+      <td>${l.model||'-'}</td>
+      <td>${l.status?('<span class="'+(l.status<400?'badge-on':'badge-off')+' badge">'+l.status+'</span>'):'-'}</td>
+      <td>${l.latency_ms!=null?l.latency_ms+'ms':'-'}</td>
+      <td style="color:var(--red);max-width:300px;overflow:hidden;text-overflow:ellipsis">${l.error||'-'}</td>
+    </tr>`).join('')||'<tr><td colspan="7" class="empty">暂无日志</td></tr>';
+  }catch(e){toast(e.message,'error');}
+}
+
+// ── 弹窗 ──
+function closeModal(id){document.getElementById(id).classList.remove('show');}
+document.querySelectorAll('.modal-bg').forEach(m=>{m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('show');});});
+</script>
+</body>
+</html>

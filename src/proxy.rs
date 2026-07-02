@@ -45,6 +45,21 @@ fn is_retryable(status: u16) -> bool {
     matches!(status, 401 | 403 | 408 | 429 | 500 | 502 | 503 | 504)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TokenUsage {
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    total_tokens: i64,
+}
+
+fn supports_request(upstream: &Upstream, is_openai: bool) -> bool {
+    match upstream.provider.as_str() {
+        "gemini" => true,
+        "zai" => is_openai,
+        _ => false,
+    }
+}
+
 /// 从请求体中提取 model 字段（OpenAI 格式）
 fn extract_model_from_body(body: &Bytes) -> Option<String> {
     serde_json::from_slice::<serde_json::Value>(body)
@@ -82,15 +97,15 @@ fn parse_query(uri: &axum::http::Uri) -> HashMap<String, String> {
 
 /// 从请求路径中剥离前缀，返回剩余路径
 fn strip_prefix(path: &str, prefix: &str) -> String {
-    path.strip_prefix(prefix).unwrap_or(path).trim_start_matches('/').to_string()
+    path.strip_prefix(prefix)
+        .unwrap_or(path)
+        .trim_start_matches('/')
+        .to_string()
 }
 
 // ── OpenAI 兼容入口 /v1/* ─────────────────────────────────
 
-pub async fn proxy_openai(
-    State(state): State<AppState>,
-    req: Request,
-) -> AppResult<Response> {
+pub async fn proxy_openai(State(state): State<AppState>, req: Request) -> AppResult<Response> {
     let (parts, body) = req.into_parts();
     let headers = parts.headers.clone();
     let method = parts.method.clone();
@@ -106,10 +121,7 @@ pub async fn proxy_openai(
 
 // ── Gemini 原生入口 /v1beta/* ─────────────────────────────
 
-pub async fn proxy_gemini(
-    State(state): State<AppState>,
-    req: Request,
-) -> AppResult<Response> {
+pub async fn proxy_gemini(State(state): State<AppState>, req: Request) -> AppResult<Response> {
     let (parts, body) = req.into_parts();
     let headers = parts.headers.clone();
     let method = parts.method.clone();
@@ -166,19 +178,7 @@ async fn do_proxy(
         return Err(AppError::Forbidden("api key is disabled".into()));
     }
 
-    // 2. 检查 API Key 每日额度
-    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    if api_key.daily_limit > 0 {
-        let count = db::get_daily_count(&state.db, "api_key", api_key.id, &date).await?;
-        if count >= api_key.daily_limit {
-            return Err(AppError::Forbidden(format!(
-                "daily limit exceeded ({count}/{}).",
-                api_key.daily_limit
-            )));
-        }
-    }
-
-    // 3. 获取关联分组中的可用上游
+    // 2. 获取关联分组中的可用上游
     let groups = db::get_groups_for_api_key(&state.db, api_key.id).await?;
     if groups.is_empty() {
         return Err(AppError::NoUpstream);
@@ -189,9 +189,13 @@ async fn do_proxy(
         let mut ups = db::get_available_upstreams(&state.db, g.id).await?;
         upstreams.append(&mut ups);
     }
+    upstreams.retain(|u| supports_request(u, is_openai));
     if upstreams.is_empty() {
         return Err(AppError::NoUpstream);
     }
+
+    // 3. 原子预约一次平台 API Key 请求，避免高并发下突破每日限额。
+    db::reserve_api_key_request(&state.db, api_key.id, api_key.daily_limit).await?;
 
     // 4. 随机打乱做负载均衡
     {
@@ -206,21 +210,12 @@ async fn do_proxy(
         extract_model_from_path(path)
     };
 
-    // 5.5 补入 thought_signature dummy 签名，解决客户端不兼容 thought_signature 导致 400 的问题
-    // 使用 Google 官方提供的免校验硬编码签名，保留 thinking 能力
-    let body = if state.config.patch_thought_signature {
-        patch_thought_signature(&body, is_openai)
-    } else if state.config.disable_thinking {
-        disable_thinking_in_body(&body, is_openai)
-    } else {
-        body
-    };
-
     // 6. 逐个尝试上游（最多 max_retries 个）
     let max_attempts = state.config.max_retries.max(1) as usize;
     let max_attempts = max_attempts.min(upstreams.len());
 
     let mut last_error: Option<String> = None;
+    let mut attempted_upstream = false;
 
     for i in 0..max_attempts {
         let upstream = &upstreams[i];
@@ -231,11 +226,34 @@ async fn do_proxy(
             "forwarding request"
         );
 
-        match forward_one(state, upstream, &headers, &method, path, &query, &body, is_openai).await {
+        if let Err(e) =
+            db::reserve_upstream_request(&state.db, upstream.id, upstream.daily_limit).await
+        {
+            warn!(upstream_id = upstream.id, error = %e, "skip upstream after quota reservation failed");
+            last_error = Some(e.to_string());
+            continue;
+        }
+        attempted_upstream = true;
+
+        let upstream_body = prepare_body_for_upstream(state, upstream, &body, is_openai);
+
+        match forward_one(
+            state,
+            upstream,
+            &headers,
+            &method,
+            path,
+            &query,
+            &upstream_body,
+            is_openai,
+        )
+        .await
+        {
             Ok(ForwardResult::PassThrough {
                 response,
                 status,
                 latency_ms,
+                usage,
             }) => {
                 // 记录成功
                 let _ = db::record_usage(
@@ -243,9 +261,9 @@ async fn do_proxy(
                     api_key.id,
                     upstream.id,
                     model.as_deref(),
-                    0,
-                    0,
-                    0,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.total_tokens,
                     Some(latency_ms),
                     Some(status as i64),
                     None,
@@ -253,7 +271,11 @@ async fn do_proxy(
                 .await;
                 return Ok(response);
             }
-            Ok(ForwardResult::Retryable { msg, status, latency_ms }) => {
+            Ok(ForwardResult::Retryable {
+                msg,
+                status,
+                latency_ms,
+            }) => {
                 warn!(upstream_id = upstream.id, %msg, "upstream returned retryable error");
                 let _ = db::record_usage(
                     &state.db,
@@ -293,6 +315,10 @@ async fn do_proxy(
         }
     }
 
+    if !attempted_upstream {
+        let _ = db::refund_api_key_request(&state.db, api_key.id).await;
+    }
+
     Err(AppError::UpstreamError(
         last_error.unwrap_or_else(|| "all upstreams exhausted".into()),
     ))
@@ -305,6 +331,7 @@ enum ForwardResult {
         response: Response,
         status: u16,
         latency_ms: i64,
+        usage: TokenUsage,
     },
     /// 可重试的错误（429/5xx/401/403 等）— 需尝试下一个上游
     Retryable {
@@ -330,7 +357,10 @@ async fn forward_one(
     // 构建目标 URL
     let base = upstream.base_url.trim_end_matches('/');
     let url = if is_openai {
-        format!("{base}/v1beta/openai/{path}")
+        match upstream.provider.as_str() {
+            "zai" => format!("{base}/{path}"),
+            _ => format!("{base}/v1beta/openai/{path}"),
+        }
     } else {
         format!("{base}/v1beta/{path}")
     };
@@ -381,9 +411,10 @@ async fn forward_one(
     }
 
     // 发送请求
-    let resp = req_builder.send().await.map_err(|e| {
-        AppError::UpstreamError(format!("request to upstream failed: {e}"))
-    })?;
+    let resp = req_builder
+        .send()
+        .await
+        .map_err(|e| AppError::UpstreamError(format!("request to upstream failed: {e}")))?;
 
     let latency_ms = start.elapsed().as_millis() as i64;
     let status = resp.status();
@@ -392,7 +423,11 @@ async fn forward_one(
     if is_retryable(status.as_u16()) {
         let body_text = resp.text().await.unwrap_or_default();
         return Ok(ForwardResult::Retryable {
-            msg: format!("upstream returned {}: {}", status, truncate(&body_text, 500)),
+            msg: format!(
+                "upstream returned {}: {}",
+                status,
+                truncate(&body_text, 500)
+            ),
             status: Some(status.as_u16()),
             latency_ms,
         });
@@ -400,7 +435,6 @@ async fn forward_one(
 
     // 2xx 或不可重试 4xx → 透传响应
     let resp_headers = resp.headers().clone();
-    let stream = resp.bytes_stream();
 
     info!(status = status.as_u16(), "upstream response");
 
@@ -421,15 +455,66 @@ async fn forward_one(
         }
     }
 
-    let response = builder
-        .body(Body::from_stream(stream))
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("failed to build response: {e}")))?;
+    let content_type = resp_headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+
+    let (response, usage) = if content_type.starts_with("text/event-stream") {
+        let stream = resp.bytes_stream();
+        let response = builder
+            .body(Body::from_stream(stream))
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("failed to build response: {e}")))?;
+        (response, TokenUsage::default())
+    } else {
+        let body_bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| AppError::UpstreamError(format!("read upstream response failed: {e}")))?;
+        let usage = extract_usage_from_response_body(&body_bytes);
+        let response = builder
+            .body(Body::from(body_bytes))
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("failed to build response: {e}")))?;
+        (response, usage)
+    };
 
     Ok(ForwardResult::PassThrough {
         response,
         status: status.as_u16(),
         latency_ms,
+        usage,
     })
+}
+
+fn extract_usage_from_response_body(body: &Bytes) -> TokenUsage {
+    let Ok(json_val) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return TokenUsage::default();
+    };
+
+    let openai_usage = json_val.get("usage");
+    let gemini_usage = json_val.get("usageMetadata");
+
+    let prompt_tokens = openai_usage
+        .and_then(|u| u.get("prompt_tokens"))
+        .or_else(|| gemini_usage.and_then(|u| u.get("promptTokenCount")))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let completion_tokens = openai_usage
+        .and_then(|u| u.get("completion_tokens"))
+        .or_else(|| gemini_usage.and_then(|u| u.get("candidatesTokenCount")))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let total_tokens = openai_usage
+        .and_then(|u| u.get("total_tokens"))
+        .or_else(|| gemini_usage.and_then(|u| u.get("totalTokenCount")))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(prompt_tokens + completion_tokens);
+
+    TokenUsage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+    }
 }
 
 /// 为缺失 thought_signature 的函数调用补入官方免校验签名
@@ -476,7 +561,10 @@ const DUMMY_SIGNATURE: &str = "skip_thought_signature_validator";
 /// Gemini 原生格式：遍历 contents 数组，为 model 角色中缺失签名的 functionCall 补值
 fn patch_gemini_thought_signature(json_val: &mut serde_json::Value) -> usize {
     let mut count = 0;
-    let Some(contents) = json_val.pointer_mut("/contents").and_then(|c| c.as_array_mut()) else {
+    let Some(contents) = json_val
+        .pointer_mut("/contents")
+        .and_then(|c| c.as_array_mut())
+    else {
         return 0;
     };
 
@@ -512,7 +600,10 @@ fn patch_gemini_thought_signature(json_val: &mut serde_json::Value) -> usize {
 /// Google OpenAI 兼容端点在响应中用 extra_content.google.thought_signature 传递签名
 fn patch_openai_thought_signature(json_val: &mut serde_json::Value) -> usize {
     let mut count = 0;
-    let Some(messages) = json_val.pointer_mut("/messages").and_then(|m| m.as_array_mut()) else {
+    let Some(messages) = json_val
+        .pointer_mut("/messages")
+        .and_then(|m| m.as_array_mut())
+    else {
         return 0;
     };
 
@@ -540,17 +631,15 @@ fn patch_openai_thought_signature(json_val: &mut serde_json::Value) -> usize {
                 if obj.get("extra_content").is_none() {
                     obj.insert("extra_content".into(), serde_json::json!({}));
                 }
-                if let Some(extra_obj) = obj
-                    .get_mut("extra_content")
-                    .and_then(|e| e.as_object_mut())
+                if let Some(extra_obj) =
+                    obj.get_mut("extra_content").and_then(|e| e.as_object_mut())
                 {
                     // 确保 google 是对象
                     if extra_obj.get("google").is_none() {
                         extra_obj.insert("google".into(), serde_json::json!({}));
                     }
-                    if let Some(google_obj) = extra_obj
-                        .get_mut("google")
-                        .and_then(|g| g.as_object_mut())
+                    if let Some(google_obj) =
+                        extra_obj.get_mut("google").and_then(|g| g.as_object_mut())
                     {
                         google_obj.insert(
                             "thought_signature".to_string(),
@@ -634,6 +723,27 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
+fn prepare_body_for_upstream(
+    state: &AppState,
+    upstream: &Upstream,
+    body: &Bytes,
+    is_openai: bool,
+) -> Bytes {
+    if upstream.provider != "gemini" {
+        return body.clone();
+    }
+
+    // Gemini-specific compatibility helpers. Other OpenAI-compatible providers
+    // may reject provider-specific fields, so keep their payload untouched.
+    if state.config.patch_thought_signature {
+        patch_thought_signature(body, is_openai)
+    } else if state.config.disable_thinking {
+        disable_thinking_in_body(body, is_openai)
+    } else {
+        body.clone()
+    }
+}
+
 /// 健康检查 / 健康端点
 pub async fn health() -> impl IntoResponse {
     (StatusCode::OK, "ok")
@@ -657,4 +767,55 @@ pub async fn fallback_handler(req: Request) -> impl IntoResponse {
             }
         })),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_openai_usage_tokens() {
+        let body = Bytes::from_static(
+            br#"{"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}"#,
+        );
+
+        assert_eq!(
+            extract_usage_from_response_body(&body),
+            TokenUsage {
+                prompt_tokens: 12,
+                completion_tokens: 7,
+                total_tokens: 19,
+            }
+        );
+    }
+
+    #[test]
+    fn extracts_gemini_usage_metadata_tokens() {
+        let body = Bytes::from_static(
+            br#"{"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":8,"totalTokenCount":13}}"#,
+        );
+
+        assert_eq!(
+            extract_usage_from_response_body(&body),
+            TokenUsage {
+                prompt_tokens: 5,
+                completion_tokens: 8,
+                total_tokens: 13,
+            }
+        );
+    }
+
+    #[test]
+    fn derives_total_tokens_when_missing() {
+        let body = Bytes::from_static(br#"{"usage":{"prompt_tokens":5,"completion_tokens":8}}"#);
+
+        assert_eq!(
+            extract_usage_from_response_body(&body),
+            TokenUsage {
+                prompt_tokens: 5,
+                completion_tokens: 8,
+                total_tokens: 13,
+            }
+        );
+    }
 }

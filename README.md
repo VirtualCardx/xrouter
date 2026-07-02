@@ -6,12 +6,12 @@ xrouter 把多个上游 AI 账号（如 Google AI Studio 的 Gemini API Key）�
 
 ## 特性
 
-- **多账号统一接入** — 将多个 Gemini API Key 注册为上游账号，统一管理
+- **多账号统一接入** — 将多个 Gemini、Z.AI/GLM 国际版 API Key 注册为上游账号，统一管理
 - **分组管理** — 按分组组织上游账号，API Key 绑定分组实现灵活路由
 - **负载均衡** — 请求在分组内的多个上游间随机分配，自动跳过不可用上游
 - **自动重试** — 上游返回 429/5xx/401/403 时自动切换到其他上游重试
 - **双重额度控制** — 上游账号和 API Key 均可设置每日请求限额
-- **OpenAI 兼容** — 支持 `/v1/chat/completions` 等 OpenAI 格式接口，可直接对接现有工具
+- **OpenAI 兼容** — 支持 `/v1/chat/completions` 等 OpenAI 格式接口，可直接对接现有工具，支持 Gemini 与 Z.AI/GLM 国际版上游
 - **Gemini 原生透传** — 支持 `/v1beta/*` 原生 Gemini API 格式透传
 - **流式响应** — 完整支持 SSE 流式输出
 - **调用统计** — 记录每次调用的模型、状态、延迟、Token 用量
@@ -73,7 +73,10 @@ docker run -d \
 
 ### 2. 添加上游账号
 
-在「上游」页添加你的 Gemini API Key，指定所属分组。可在 [Google AI Studio](https://aistudio.google.com/apikey) 获取 API Key。
+在「上游」页选择上游类型并添加 API Key，指定所属分组。
+
+- Gemini：默认 Base URL 为 `https://generativelanguage.googleapis.com`，可在 [Google AI Studio](https://aistudio.google.com/apikey) 获取 API Key。
+- Z.AI/GLM 国际版：默认 Base URL 为 `https://api.z.ai/api/paas/v4`。如果使用 GLM Coding Plan，可改为 `https://api.z.ai/api/coding/paas/v4`。
 
 ### 3. 创建平台 API Key
 
@@ -114,7 +117,7 @@ curl "http://localhost:8000/v1beta/models/gemini-2.0-flash:generateContent" \
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| `*` | `/v1/*` | OpenAI 兼容入口（映射到 Gemini 的 `/v1beta/openai/*`） |
+| `*` | `/v1/*` | OpenAI 兼容入口（Gemini 映射到 `/v1beta/openai/*`，Z.AI 直连 OpenAI 兼容路径） |
 | `*` | `/v1beta/*` | Gemini 原生入口透传 |
 | `GET` | `/health` | 健康检查 |
 

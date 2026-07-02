@@ -152,7 +152,7 @@
     <div id="tab-groups" class="tab-content" style="display:none">
       <div class="panel">
         <div class="panel-header"><h2>分组管理</h2><button class="btn btn-sm" onclick="showGroupModal()">+ 新建分组</button></div>
-        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>描述</th><th>上游数</th><th>操作</th></tr></thead><tbody id="groups-tbody"></tbody></table></div>
+        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>描述</th><th>上游数</th><th>密钥数</th><th>操作</th></tr></thead><tbody id="groups-tbody"></tbody></table></div>
       </div>
     </div>
 
@@ -160,7 +160,7 @@
     <div id="tab-upstreams" class="tab-content" style="display:none">
       <div class="panel">
         <div class="panel-header"><h2>上游账号</h2><button class="btn btn-sm" onclick="showUpstreamModal()">+ 添加上游</button></div>
-        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>分组</th><th>Key</th><th>状态</th><th>请求数</th><th>错误数</th><th>日限额</th><th>操作</th></tr></thead><tbody id="upstreams-tbody"></tbody></table></div>
+        <div class="panel-body"><table><thead><tr><th>ID</th><th>名称</th><th>分组</th><th>类型</th><th>Key</th><th>状态</th><th>请求数</th><th>错误数</th><th>日限额</th><th>操作</th></tr></thead><tbody id="upstreams-tbody"></tbody></table></div>
       </div>
     </div>
 
@@ -200,8 +200,9 @@
     <input type="hidden" id="upstream-id">
     <div class="form-group"><label>名称</label><input id="upstream-name" placeholder="如 my-gemini-1"></div>
     <div class="form-group"><label>分组</label><select id="upstream-group"></select></div>
-    <div class="form-group"><label>Gemini API Key</label><input id="upstream-key" placeholder="AIza..."></div>
-    <div class="form-group"><label>Base URL</label><input id="upstream-baseurl" placeholder="https://generativelanguage.googleapis.com" value="https://generativelanguage.googleapis.com"><div class="hint">默认为 Google 官方地址，可改为代理地址</div></div>
+    <div class="form-group"><label>类型</label><select id="upstream-provider" onchange="onProviderChange()"><option value="gemini">Gemini</option><option value="zai">Z.AI / GLM 国际版</option></select></div>
+    <div class="form-group"><label>API Key</label><input id="upstream-key" placeholder="AIza... 或 ZAI API Key"></div>
+    <div class="form-group"><label>Base URL</label><input id="upstream-baseurl" placeholder="https://generativelanguage.googleapis.com" value="https://generativelanguage.googleapis.com"><div class="hint">Z.AI 通用版默认 https://api.z.ai/api/paas/v4；Coding Plan 可填 https://api.z.ai/api/coding/paas/v4</div></div>
     <div class="form-group"><label>每日请求限额</label><input id="upstream-limit" type="number" value="0" placeholder="0 = 不限"><div class="hint">0 表示不限制</div></div>
     <div class="form-group" id="upstream-enabled-wrap" style="display:none"><label>启用状态</label><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="upstream-enabled" checked> 启用</label></div>
     <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal('modal-upstream')">取消</button><button class="btn" onclick="saveUpstream()">保存</button></div>
@@ -313,9 +314,9 @@ async function loadGroups(){
     const r=await api('/groups');const data=await r.json();groupsCache=data;
     const tb=document.getElementById('groups-tbody');
     tb.innerHTML=data.map(g=>`<tr>
-      <td>${g.id}</td><td>${g.name}</td><td>${g.description||'-'}</td><td>${g.upstream_count||0}</td>
+      <td>${g.id}</td><td>${g.name}</td><td>${g.description||'-'}</td><td>${g.upstream_count||0}</td><td>${g.api_key_count||0}</td>
       <td><button class="btn btn-ghost btn-sm" onclick="editGroup(${g.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delGroup(${g.id})">删除</button></td>
-    </tr>`).join('')||'<tr><td colspan="5" class="empty">暂无分组</td></tr>';
+    </tr>`).join('')||'<tr><td colspan="6" class="empty">暂无分组</td></tr>';
   }catch(e){toast(e.message,'error');}
 }
 function showGroupModal(){
@@ -357,18 +358,28 @@ async function loadUpstreams(){
     const r=await api('/upstreams');const data=await r.json();
     const tb=document.getElementById('upstreams-tbody');
     tb.innerHTML=data.map(u=>`<tr>
-      <td>${u.id}</td><td>${u.name}</td><td><span class="badge badge-group">${u.group_name||u.group_id}</span></td>
+      <td>${u.id}</td><td>${u.name}</td><td><span class="badge badge-group">${u.group_name||u.group_id}</span></td><td>${providerLabel(u.provider)}</td>
       <td class="mono">${u.api_key_masked}</td>
       <td>${u.enabled?'<span class="badge badge-on">启用</span>':'<span class="badge badge-off">禁用</span>'}</td>
       <td>${u.request_count}</td><td>${u.error_count}</td><td>${u.daily_limit||'∞'}</td>
       <td><button class="btn btn-ghost btn-sm" onclick="editUpstream(${u.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delUpstream(${u.id})">删除</button></td>
-    </tr>`).join('')||'<tr><td colspan="9" class="empty">暂无上游，点击右上角添加</td></tr>';
+    </tr>`).join('')||'<tr><td colspan="10" class="empty">暂无上游，点击右上角添加</td></tr>';
   }catch(e){toast(e.message,'error');}
+}
+function providerLabel(provider){return provider==='zai'?'Z.AI':'Gemini';}
+function providerDefaultBaseUrl(provider){return provider==='zai'?'https://api.z.ai/api/paas/v4':'https://generativelanguage.googleapis.com';}
+function onProviderChange(){
+  const provider=document.getElementById('upstream-provider').value;
+  const base=document.getElementById('upstream-baseurl');
+  if(!base.value||base.value==='https://generativelanguage.googleapis.com'||base.value==='https://api.z.ai/api/paas/v4'){
+    base.value=providerDefaultBaseUrl(provider);
+  }
 }
 function showUpstreamModal(){
   document.getElementById('upstream-modal-title').textContent='添加上游';
   document.getElementById('upstream-id').value='';
   document.getElementById('upstream-name').value='';
+  document.getElementById('upstream-provider').value='gemini';
   document.getElementById('upstream-key').value='';
   document.getElementById('upstream-baseurl').value='https://generativelanguage.googleapis.com';
   document.getElementById('upstream-limit').value='0';
@@ -382,6 +393,7 @@ async function editUpstream(id){
   document.getElementById('upstream-modal-title').textContent='编辑上游';
   document.getElementById('upstream-id').value=u.id;
   document.getElementById('upstream-name').value=u.name;
+  document.getElementById('upstream-provider').value=u.provider||'gemini';
   document.getElementById('upstream-key').value='';
   document.getElementById('upstream-key').placeholder=u.api_key_masked+' (留空不修改)';
   document.getElementById('upstream-baseurl').value=u.base_url;
@@ -399,6 +411,7 @@ async function saveUpstream(){
   const id=document.getElementById('upstream-id').value;
   const body={name:document.getElementById('upstream-name').value.trim()};
   body.group_id=parseInt(document.getElementById('upstream-group').value);
+  body.provider=document.getElementById('upstream-provider').value;
   const key=document.getElementById('upstream-key').value.trim();
   if(key)body.api_key=key;
   body.base_url=document.getElementById('upstream-baseurl').value.trim();
@@ -429,7 +442,7 @@ async function loadKeys(){
       <td>${(k.group_ids||[]).map(gid=>`<span class="badge badge-group">${gmap[gid]||gid}</span>`).join(' ')}</td>
       <td>${k.enabled?'<span class="badge badge-on">启用</span>':'<span class="badge badge-off">禁用</span>'}</td>
       <td>${k.request_count}</td><td>${k.daily_limit||'∞'}</td>
-      <td><button class="btn btn-ghost btn-sm" onclick="editKey(${k.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delKey(${k.id})">删除</button> <button class="btn btn-ghost btn-sm" onclick="copyText('${k.key}')">复制</button></td>
+      <td><button class="btn btn-ghost btn-sm" onclick="editKey(${k.id})">编辑</button> <button class="btn btn-danger btn-sm" onclick="delKey(${k.id})">删除</button></td>
     </tr>`).join('')||'<tr><td colspan="8" class="empty">暂无密钥，点击右上角创建</td></tr>';
   }catch(e){toast(e.message,'error');}
 }

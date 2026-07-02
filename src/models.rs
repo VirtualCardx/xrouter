@@ -18,6 +18,7 @@ pub struct Upstream {
     pub id: i64,
     pub name: String,
     pub group_id: i64,
+    pub provider: String,
     pub api_key: String,
     pub base_url: String,
     pub enabled: bool,
@@ -71,6 +72,7 @@ pub struct UpstreamView {
     pub name: String,
     pub group_id: i64,
     pub group_name: Option<String>,
+    pub provider: String,
     pub base_url: String,
     pub enabled: bool,
     pub daily_limit: i64,
@@ -90,6 +92,7 @@ impl From<Upstream> for UpstreamView {
             name: u.name,
             group_id: u.group_id,
             group_name: None,
+            provider: u.provider,
             base_url: u.base_url,
             enabled: u.enabled,
             daily_limit: u.daily_limit,
@@ -105,7 +108,8 @@ impl From<Upstream> for UpstreamView {
 #[derive(Debug, Clone, Serialize)]
 pub struct ApiKeyView {
     pub id: i64,
-    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     pub name: String,
     pub enabled: bool,
     pub daily_limit: i64,
@@ -122,7 +126,7 @@ impl From<ApiKey> for ApiKeyView {
         let masked = mask_key(&k.key);
         Self {
             id: k.id,
-            key: k.key,
+            key: None,
             name: k.name,
             enabled: k.enabled,
             daily_limit: k.daily_limit,
@@ -132,6 +136,13 @@ impl From<ApiKey> for ApiKeyView {
             group_ids: vec![],
             key_masked: masked,
         }
+    }
+}
+
+impl ApiKeyView {
+    pub fn with_plain_key(mut self, key: String) -> Self {
+        self.key = Some(key);
+        self
     }
 }
 
@@ -162,6 +173,7 @@ pub struct UpdateGroupRequest {
 pub struct CreateUpstreamRequest {
     pub name: String,
     pub group_id: i64,
+    pub provider: Option<String>,
     pub api_key: String,
     pub base_url: Option<String>,
     pub daily_limit: Option<i64>,
@@ -171,6 +183,7 @@ pub struct CreateUpstreamRequest {
 pub struct UpdateUpstreamRequest {
     pub name: Option<String>,
     pub group_id: Option<i64>,
+    pub provider: Option<String>,
     pub api_key: Option<String>,
     pub base_url: Option<String>,
     pub enabled: Option<bool>,
